@@ -281,7 +281,7 @@ class ProfileScreen extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
         child: Row(
           children: [
-            _iconBox(Icons.gpp_maybe_rounded, AppColors.orange),
+            _iconBox(Icons.gpp_good_rounded, AppColors.green),
             const SizedBox(width: 11),
             Expanded(
               child: Column(
@@ -293,7 +293,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Anti Spoofing · ตัวอย่างการทำงาน (ยังไม่เชื่อม GPS จริง)',
+                    'วัดระยะด้วย GPS จริง · ตัดความเร็วเกิน 20 กม./ชม. และตำแหน่งจำลอง',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 10.5, height: 1.3, color: Colors.white.withValues(alpha: .5)),
@@ -305,18 +305,18 @@ class ProfileScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
-                color: AppColors.orange.withValues(alpha: .16),
+                color: AppColors.green.withValues(alpha: .16),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppColors.orange.withValues(alpha: .45)),
+                border: Border.all(color: AppColors.green.withValues(alpha: .45)),
               ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.science_rounded, size: 14, color: AppColors.orange),
+                  Icon(Icons.verified_rounded, size: 14, color: AppColors.green),
                   SizedBox(width: 3),
                   Text(
-                    'DEMO',
-                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.orange),
+                    'เปิดใช้งาน',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.green),
                   ),
                 ],
               ),
@@ -435,7 +435,7 @@ class ProfileScreen extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Row(
           children: [
-            Icon(Icons.gpp_maybe_rounded, color: AppColors.orange),
+            Icon(Icons.gpp_good_rounded, color: AppColors.green),
             SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -446,11 +446,12 @@ class ProfileScreen extends StatelessWidget {
           ],
         ),
         content: Text(
-          'นี่คือหน้าตัวอย่าง (DEMO) ของระบบป้องกันการโกง GPS ที่วางแผนไว้ในเวอร์ชันจริง\n\n'
-          'แนวคิด: ตรวจความเร็วเกิน 20 กม./ชม. และการกระโดดตำแหน่งผิดปกติ แล้วไม่นับก้าวช่วงนั้น\n\n'
-          '• เวอร์ชันนี้ยังไม่ใช้ GPS หรือ Health API\n'
-          '• ตัวนับก้าวเป็นการจำลองเพื่อทดสอบกลไกเกม\n'
-          '• ยังไม่มีการตรวจสอบว่าอยู่ในพื้นที่มหาวิทยาลัยจริง',
+          'ระยะทางวัดจาก GPS ของอุปกรณ์ แล้วแปลงเป็นก้าว (1 ก้าว ≈ 0.72 ม.)\n\n'
+          '• ไม่นับจุดที่สัญญาณคลาดเคลื่อนเกิน 30 ม.\n'
+          '• ไม่นับช่วงที่ความเร็วเกิน 20 กม./ชม. หรือกระโดดตำแหน่งผิดปกติ\n'
+          '• ไม่นับตำแหน่งจากแอปจำลองตำแหน่ง (ตรวจได้บน Android)\n'
+          '• ยังไม่ตรวจว่าอยู่ในพื้นที่มหาวิทยาลัย และยังไม่ใช้ Health API\n'
+          '• โหมดจำลอง (DEMO) บนหน้าแผนที่ไม่ใช้ GPS และนับก้าวสุ่มเพื่อทดสอบเกม',
           style: TextStyle(fontSize: 12.5, height: 1.55, color: Colors.white.withValues(alpha: .78)),
         ),
         actions: [

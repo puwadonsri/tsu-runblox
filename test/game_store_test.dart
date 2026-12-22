@@ -3,11 +3,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tsu_runblox/models/app_config.dart';
 import 'package:tsu_runblox/services/config_service.dart';
 import 'package:tsu_runblox/services/game_store.dart';
+import 'package:tsu_runblox/services/location_service.dart';
 
 Future<GameStore> freshStore(AppConfig config) async {
   SharedPreferences.setMockInitialValues({});
   return GameStore.load(config);
 }
+
+class _FakeSource implements LocationSource {
+  final LocationAccess access;
+  _FakeSource([this.access = LocationAccess.granted]);
+  @override
+  Future<LocationAccess> prepare() async => access;
+  @override
+  Stream<LocationFix> fixes() => const Stream.empty();
+}
+
+final _t0 = DateTime(2026, 1, 1, 8);
+
+/// จุดที่อยู่ห่างไปทางเหนือ [meters] เมตร (1 องศาละติจูด ≈ 111,195 ม.) เมื่อเวลาผ่านไป [sec] วินาที
+LocationFix _fix(double meters, int sec, {double acc = 5, bool mocked = false}) => LocationFix(
+  latitude: 7.6 + meters / 111195,
+  longitude: 100.07,
+  accuracy: acc,
+  timestamp: _t0.add(Duration(seconds: sec)),
+  isMocked: mocked,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -245,6 +266,51 @@ void main() {
         store.clearToast();
       }
       expect(seen.length, greaterThan(1), reason: 'toast ต้องเข้าคิว ไม่ทับกัน');
+      store.dispose();
+    });
+
+    test('GPS distance is converted to steps and filtered for accuracy, speed and mock locations', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await GameStore.load(config, source: _FakeSource());
+      store.startRun();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.running, isTrue);
+
+      store.handleFix(_fix(0, 0));
+      store.handleFix(_fix(36, 10)); // 36 ม. ใน 10 วิ = 3.6 กม./ชม.
+      expect(store.runMeters, closeTo(36, 1));
+      expect(store.gpsStatus, GpsStatus.active);
+
+      store.handleFix(_fix(500, 20)); // 46 ม./วินาที — วาร์ป
+      expect(store.gpsStatus, GpsStatus.tooFast);
+      expect(store.runMeters, closeTo(36, 1));
+
+      store.handleFix(_fix(72, 30, acc: 80)); // สัญญาณอ่อน
+      expect(store.gpsStatus, GpsStatus.weakSignal);
+      expect(store.runMeters, closeTo(36, 1));
+
+      store.handleFix(_fix(72, 40, mocked: true));
+      expect(store.gpsStatus, GpsStatus.mocked);
+      expect(store.runMeters, closeTo(36, 1));
+
+      store.handleFix(_fix(37, 50)); // ขยับ 1 ม. = สัญญาณสั่น ไม่นับ
+      expect(store.runMeters, closeTo(36, 1));
+
+      store.handleFix(_fix(72, 60)); // กลับมาปกติ วัดต่อจากจุดล่าสุดที่นับ
+      expect(store.gpsStatus, GpsStatus.active);
+      expect(store.runMeters, closeTo(72, 1.5));
+      expect(store.distanceMeters, closeTo(72, 1.5));
+      store.dispose();
+    });
+
+    test('GPS permission denied stops the run without counting it', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await GameStore.load(config, source: _FakeSource(LocationAccess.denied));
+      store.startRun();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.running, isFalse);
+      expect(store.runs, 0);
+      expect(store.toast?.title, 'เริ่มวิ่งไม่ได้');
       store.dispose();
     });
 

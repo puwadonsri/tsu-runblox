@@ -238,7 +238,9 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    'Anti Spoofing Active · ตรวจวัดไม่เกิน 20 กม./ชม.',
+                    store.hasGps
+                        ? 'วัดระยะทางจริงด้วย GPS · ไม่นับเมื่อเร็วเกิน 20 กม./ชม.'
+                        : 'โหมดสาธิต · ไม่มี GPS ใช้ตัวจำลองก้าว',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 10.5, color: Colors.white.withValues(alpha: .55)),
@@ -300,6 +302,18 @@ class _MapScreenState extends State<MapScreen> {
             _shopButton(),
           ],
         ),
+        if (store.hasGps)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => store.startRun(simulated: true),
+              icon: const Icon(Icons.science_rounded, size: 14, color: AppColors.orange),
+              label: const Text(
+                'ลองโหมดจำลอง (DEMO) — ไม่ใช้ GPS',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.orange),
+              ),
+            ),
+          ),
         const SizedBox(height: 9),
         _goalRow(store),
       ],
@@ -326,12 +340,16 @@ class _MapScreenState extends State<MapScreen> {
             Container(
               width: 7,
               height: 7,
-              decoration: const BoxDecoration(color: AppColors.green, shape: BoxShape.circle),
+              decoration: BoxDecoration(color: _gpsColor(store.gpsStatus), shape: BoxShape.circle),
             ),
             const SizedBox(width: 6),
-            Text(
-              'กำลังวิ่ง · GPS ปกติ',
-              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.green.withValues(alpha: .95)),
+            Flexible(
+              child: Text(
+                _gpsLabel(store.gpsStatus),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _gpsColor(store.gpsStatus)),
+              ),
             ),
           ],
         ),
@@ -378,6 +396,24 @@ class _MapScreenState extends State<MapScreen> {
       ],
     );
   }
+
+  Color _gpsColor(GpsStatus s) => switch (s) {
+    GpsStatus.active => AppColors.green,
+    GpsStatus.simulated => AppColors.orange,
+    GpsStatus.locating || GpsStatus.weakSignal => AppColors.goldLight,
+    GpsStatus.tooFast || GpsStatus.mocked => AppColors.red,
+    GpsStatus.idle => Colors.white54,
+  };
+
+  String _gpsLabel(GpsStatus s) => switch (s) {
+    GpsStatus.active => 'กำลังวิ่ง · GPS ปกติ',
+    GpsStatus.simulated => 'กำลังวิ่ง · โหมดจำลอง (DEMO)',
+    GpsStatus.locating => 'กำลังค้นหาสัญญาณ GPS…',
+    GpsStatus.weakSignal => 'สัญญาณ GPS อ่อน · ออกไปที่โล่งแจ้ง',
+    GpsStatus.tooFast => 'เร็วเกิน 20 กม./ชม. · ไม่นับระยะ',
+    GpsStatus.mocked => 'ตรวจพบตำแหน่งจำลอง · ไม่นับระยะ',
+    GpsStatus.idle => 'พร้อมวิ่ง',
+  };
 
   Widget _hudDivider() => Container(
     width: 1,

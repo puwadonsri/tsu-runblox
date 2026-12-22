@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/app_config.dart';
+import 'location_service.dart';
 
 /// ข้อความแจ้งเตือนลอยระหว่างวิ่ง (เช่น ถึงฐานใหม่ / ครบเป้าหมาย)
 class GameToast {
@@ -61,6 +62,9 @@ class Coupon {
   };
 }
 
+/// สถานะสัญญาณ GPS ระหว่างวิ่ง
+enum GpsStatus { idle, locating, active, weakSignal, tooFast, mocked, simulated }
+
 /// สถานะเกมทั้งหมด: โปรไฟล์ · คะแนน · ก้าว · แคลอรี · ฐานกิจกรรม · เหรียญ · คูปอง
 ///
 /// เก็บข้อมูลในเครื่องด้วย SharedPreferences (ยังไม่มีระบบหลังบ้านจริง)
@@ -76,8 +80,15 @@ class GameStore extends ChangeNotifier {
   /// 20 ก้าว = 1 PTS
   static const stepsPerPoint = 20;
 
+  /// ตัวกรอง GPS: ความแม่นยำต้องไม่แย่กว่า 30 ม., ความเร็วไม่เกิน 20 กม./ชม.,
+  /// และขยับน้อยกว่า 3 ม. ถือเป็นสัญญาณสั่น (ไม่นับ)
+  static const maxAccuracyMeters = 30.0;
+  static const maxSpeedMps = 20 / 3.6;
+  static const minMoveMeters = 3.0;
+
   final AppConfig config;
   final SharedPreferences? _prefs;
+  final LocationSource? _source;
   final Random _random = Random();
 
   // ---- โปรไฟล์ ----
@@ -119,20 +130,25 @@ class GameStore extends ChangeNotifier {
   int _runSteps = 0;
   int _ticks = 0;
   Timer? _timer;
+  StreamSubscription<LocationFix>? _gpsSub;
+  LocationFix? _lastFix;
+  double _stepRemainder = 0;
+  GpsStatus _gpsStatus = GpsStatus.idle;
   int _toastSeq = 0;
   GameToast? _toast;
   final List<GameToast> _toastQueue = [];
 
-  GameStore._(this.config, this._prefs);
+  GameStore._(this.config, this._prefs, this._source);
 
-  static Future<GameStore> load(AppConfig config) async {
+  /// [source] = แหล่ง GPS จริง; ถ้าเป็น null จะใช้ตัวจำลองก้าว (โหมดสาธิต/ทดสอบ)
+  static Future<GameStore> load(AppConfig config, {LocationSource? source}) async {
     SharedPreferences? prefs;
     try {
       prefs = await SharedPreferences.getInstance();
     } catch (_) {
       // เก็บค่าในเครื่องไม่ได้ (เช่น เบราว์เซอร์ปิด storage) — ใช้งานต่อได้แต่ไม่จำค่า
     }
-    final store = GameStore._(config, prefs);
+    final store = GameStore._(config, prefs, source);
     store._restore();
     return store;
   }
@@ -184,6 +200,8 @@ class GameStore extends ChangeNotifier {
   int get runs => _runs;
 
   bool get running => _running;
+  GpsStatus get gpsStatus => _gpsStatus;
+  bool get hasGps => _source != null;
   int get runSteps => _runSteps;
   int get runMeters => (_runSteps * metersPerStep).round();
   int get runKcal => (_runSteps * kcalPerStep).round();
@@ -232,22 +250,131 @@ class GameStore extends ChangeNotifier {
   }
 
   // ---------- เริ่ม/จบรอบวิ่ง ----------
-  void startRun() {
+  /// เริ่มวิ่ง: ถ้ามีแหล่ง GPS จะวัดระยะทางจริง; [simulated] = true หรือไม่มี GPS ใช้ตัวจำลองก้าว
+  void startRun({bool simulated = false}) {
     if (_running) return;
     _running = true;
     _runSteps = 0;
+    _stepRemainder = 0;
+    _lastFix = null;
     _runs += 1;
-    _checkBadges();
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(milliseconds: 600), (_) => _tick());
+    if (_source == null || simulated) {
+      _gpsStatus = GpsStatus.simulated;
+      _checkBadges();
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(milliseconds: 600), (_) => _tick());
+    } else {
+      _gpsStatus = GpsStatus.locating;
+      _beginGps(_source);
+    }
     _save();
     notifyListeners();
   }
 
-  void stopRun() {
+  Future<void> _beginGps(LocationSource source) async {
+    LocationAccess access;
+    try {
+      access = await source.prepare();
+    } catch (_) {
+      access = LocationAccess.serviceOff;
+    }
+    if (!_running) return; // ผู้ใช้กดหยุดระหว่างรอขอสิทธิ์
+    if (access != LocationAccess.granted) {
+      _running = false;
+      _runs = max(0, _runs - 1);
+      _gpsStatus = GpsStatus.idle;
+      final reason = switch (access) {
+        LocationAccess.serviceOff => 'กรุณาเปิดบริการตำแหน่ง (GPS) ของอุปกรณ์',
+        LocationAccess.deniedForever => 'สิทธิ์ตำแหน่งถูกปฏิเสธถาวร เปิดได้ที่ตั้งค่าของอุปกรณ์',
+        _ => 'ต้องอนุญาตการเข้าถึงตำแหน่งเพื่อวัดระยะทางจริง',
+      };
+      _showToast('run', 'เริ่มวิ่งไม่ได้', '$reason หรือเลือกโหมดจำลอง (DEMO)');
+      notifyListeners();
+      return;
+    }
+    _checkBadges();
+    await _gpsSub?.cancel();
+    _gpsSub = source.fixes().listen(
+      handleFix,
+      onError: (_) {
+        _gpsStatus = GpsStatus.weakSignal;
+        notifyListeners();
+      },
+    );
+    notifyListeners();
+  }
+
+  /// ประมวลผลตำแหน่งหนึ่งจุด: กรองสัญญาณแย่/ความเร็วผิดปกติ/ตำแหน่งปลอม แล้วแปลงระยะจริงเป็นก้าว
+  @visibleForTesting
+  void handleFix(LocationFix fix) {
     if (!_running) return;
+    if (fix.isMocked) {
+      _setGpsStatus(GpsStatus.mocked, 'ตรวจพบตำแหน่งจำลอง', 'ไม่นับระยะทางจากแอปจำลองตำแหน่ง');
+      return;
+    }
+    if (fix.accuracy > maxAccuracyMeters) {
+      _setGpsStatus(GpsStatus.weakSignal);
+      return;
+    }
+    final last = _lastFix;
+    if (last == null) {
+      _lastFix = fix;
+      _setGpsStatus(GpsStatus.active);
+      return;
+    }
+    final meters = _haversine(last, fix);
+    final seconds = fix.timestamp.difference(last.timestamp).inMilliseconds / 1000;
+    if (seconds <= 0) return;
+    if (meters / seconds > maxSpeedMps) {
+      _setGpsStatus(
+        GpsStatus.tooFast,
+        'ความเร็วสูงเกินไป',
+        'เกิน 20 กม./ชม. ไม่นับระยะทางช่วงนี้ (เดิน/วิ่งเท่านั้น)',
+      );
+      return;
+    }
+    _setGpsStatus(GpsStatus.active);
+    if (meters < minMoveMeters) return; // สัญญาณสั่นขณะอยู่นิ่ง
+    _lastFix = fix;
+    _stepRemainder += meters / metersPerStep;
+    final whole = _stepRemainder.floor();
+    if (whole > 0) {
+      _stepRemainder -= whole;
+      addSteps(whole);
+    }
+  }
+
+  void _setGpsStatus(GpsStatus status, [String? toastTitle, String? toastMessage]) {
+    if (_gpsStatus == status) return;
+    _gpsStatus = status;
+    if (toastTitle != null) {
+      _showToast('run', toastTitle, toastMessage ?? '');
+    }
+    notifyListeners();
+  }
+
+  static double _haversine(LocationFix a, LocationFix b) {
+    const r = 6371000.0;
+    double rad(double d) => d * pi / 180;
+    final dLat = rad(b.latitude - a.latitude);
+    final dLon = rad(b.longitude - a.longitude);
+    final h = pow(sin(dLat / 2), 2) +
+        cos(rad(a.latitude)) * cos(rad(b.latitude)) * pow(sin(dLon / 2), 2);
+    return 2 * r * asin(min(1.0, sqrt(h)));
+  }
+
+  void _stopTracking() {
     _timer?.cancel();
     _timer = null;
+    _gpsSub?.cancel();
+    _gpsSub = null;
+    _lastFix = null;
+    _gpsStatus = GpsStatus.idle;
+  }
+
+  void stopRun() {
+    if (!_running) return;
+    _stopTracking();
     _running = false;
     if (_runSteps > 0) {
       _showToast('run', 'จบรอบวิ่ง!', '$runMeters เมตร · $runKcal kcal · เก็บแต้มเรียบร้อย');
@@ -497,8 +624,7 @@ class GameStore extends ChangeNotifier {
   }
 
   void signOut() {
-    _timer?.cancel();
-    _timer = null;
+    _stopTracking();
     _running = false;
     _signedIn = false;
     _save();
@@ -661,7 +787,7 @@ class GameStore extends ChangeNotifier {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stopTracking();
     super.dispose();
   }
 }

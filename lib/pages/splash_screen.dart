@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/config_service.dart';
 import '../services/game_store.dart';
+import '../services/location_service.dart';
 import '../utils/app_colors.dart';
 import '../widgets/brand.dart';
 import 'home_shell.dart';
@@ -31,7 +32,7 @@ class _SplashScreenState extends State<SplashScreen> {
     final delay = Future<void>.delayed(_minDuration);
     try {
       final config = await ConfigService.load();
-      final store = await GameStore.load(config);
+      final store = await GameStore.load(config, source: const GeolocatorSource());
       await delay;
       if (!mounted) return;
       Navigator.pushReplacement(
